@@ -41,6 +41,12 @@ type Who struct {
 	Proc   string // "/proc"
 	Docker string // Docker's socket
 	names  map[string]dockerName
+	known  map[int]knownActor
+}
+
+type knownActor struct {
+	a  Actor
+	at time.Time
 }
 
 type dockerName struct {
@@ -80,9 +86,26 @@ func (w *Who) container(id string) string {
 	return name
 }
 
-// Of names the process pid. path is the file it touched; Docker's own programs
-// write a container's log, and the path says which container.
+// Of names the process pid. Notices can be read just after a program ended:
+// it then keeps the name it had a moment ago.
 func (w *Who) Of(pid int, path string) Actor {
+	a := w.look(pid, path)
+	if a.Kind == "gone" {
+		if k, ok := w.known[pid]; ok && time.Since(k.at) < 10*time.Second {
+			return k.a
+		}
+		return a
+	}
+	if w.known == nil || len(w.known) > 2000 {
+		w.known = map[int]knownActor{}
+	}
+	w.known[pid] = knownActor{a, time.Now()}
+	return a
+}
+
+// look reads what a running process is. path is the file it touched; Docker's own programs
+// write a container's log, and the path says which container.
+func (w *Who) look(pid int, path string) Actor {
 	comm := strings.TrimSpace(w.read(pid, "comm"))
 	if comm == "" {
 		return Actor{Kind: "gone", Name: "a program that had already ended", Pid: pid}

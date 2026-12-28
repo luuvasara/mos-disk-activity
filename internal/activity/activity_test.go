@@ -236,6 +236,17 @@ func TestWho(t *testing.T) {
 	if a := w.Of(7, "/x"); a.Kind != "gone" {
 		t.Error("a process that is not there:", a)
 	}
+	// One that was named a moment ago keeps its name after it ends.
+	root := fakeProc(t, 7, "cat", "0::/")
+	w = Who{Proc: root, Docker: sock}
+	w.Of(7, "/x")
+	os.RemoveAll(root + "/7")
+	if a := w.Of(7, "/x"); a.Name != "cat" {
+		t.Error("lost the name:", a)
+	}
+	if a := w.Of(8, "/x"); a.Kind != "gone" {
+		t.Error("another process took its name:", a)
+	}
 	w = Who{Proc: fakeProc(t, 7, "dockerd", "0::/"), Docker: sock}
 	if a := w.Of(7, "/mnt/fast/docker/containers/"+id+"/"+id+"-json.log"); a.Note != "Docker itself, for container jellyfin" {
 		t.Error(a.Note)

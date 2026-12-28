@@ -66,7 +66,6 @@ type Watcher struct {
 	all       map[int]Mount // this namespace, by mount id
 	theirs    map[int]Mount // other namespaces (containers)
 	disks     map[string]*Disk
-	marked    map[string]int // point -> mount id
 	counters  map[string]uint64
 }
 
@@ -92,7 +91,7 @@ func New(limit int, proc, docker string) (*Watcher, error) {
 	}
 	return &Watcher{
 		Proc: proc, Who: Who{Proc: proc, Docker: docker}, fd: int(fd), tracker: NewTracker(limit), since: time.Now(),
-		theirs: map[int]Mount{}, disks: map[string]*Disk{}, marked: map[string]int{}, counters: map[string]uint64{},
+		theirs: map[int]Mount{}, disks: map[string]*Disk{}, counters: map[string]uint64{},
 	}, nil
 }
 
@@ -133,6 +132,19 @@ func (w *Watcher) mergerfsArgs(point string) []string {
 
 const noBranches = "the disks of this pool could not be read from mergerfs, so who uses the pool cannot be matched to a disk"
 
+const notWatched = "not watched: "
+
+// mark asks to hear about the file system mounted at point.
+func (w *Watcher) mark(point string, d *Disk) {
+	err := sysMark(w.fd, markAdd|markFilesystem, fanOpen|fanAccess|fanModify|fanOnDir, point)
+	switch {
+	case err != nil:
+		d.Error = notWatched + err.Error()
+	case strings.HasPrefix(d.Error, notWatched):
+		d.Error = ""
+	}
+}
+
 // Rescan reads the mount table and listens to what is new. Only the roots of
 // mounted file systems are named to the kernel; those are in memory.
 func (w *Watcher) Rescan() error {
@@ -148,6 +160,12 @@ func (w *Watcher) Rescan() error {
 		incomplete = incomplete || m.Mergerfs() && m.Branches == nil
 	}
 	if text == w.mountText && !incomplete {
+		// The kernel gives a new mount the number of one that just went, so an
+		// unmount and mount between two looks leaves the table as it was. Asking
+		// again for what is already watched changes nothing.
+		for _, m := range w.tracker.Mounts {
+			w.mark(m.Point, w.disks[m.Point])
+		}
 		return nil
 	}
 	w.mountText = text
@@ -162,16 +180,12 @@ func (w *Watcher) Rescan() error {
 		m := &watched[i]
 		now[m.Point] = true
 		d := w.disks[m.Point]
-		if d == nil || w.marked[m.Point] != m.ID {
+		if d == nil || d.FSType != m.FSType || d.Device != describe(*m).Device {
 			d = describe(*m)
 			w.disks[m.Point] = d
-			if err := sysMark(w.fd, markAdd|markFilesystem, fanOpen|fanAccess|fanModify|fanOnDir, m.Point); err != nil {
-				d.Error = "not watched: " + err.Error()
-				delete(w.marked, m.Point)
-			} else {
-				w.marked[m.Point] = m.ID
-			}
+			delete(w.counters, m.Point)
 		}
+		w.mark(m.Point, d)
 		if m.Mergerfs() {
 			m.Branches = Branches(w.mergerfsArgs(m.Point), m.Point, all)
 			switch {
@@ -185,7 +199,7 @@ func (w *Watcher) Rescan() error {
 	for p := range w.disks {
 		if !now[p] {
 			delete(w.disks, p)
-			delete(w.marked, p)
+			delete(w.counters, p)
 		}
 	}
 	w.tracker.Mounts = watched
@@ -289,14 +303,15 @@ func (w *Watcher) handle(mask uint64, fd, pid int) {
 	switch {
 	case mask&fanModify != 0:
 		ev.What = Wrote
-	case mask&fanOnDir != 0:
-		ev.What = Listed
 	case mask&fanAccess != 0:
 		ev.What = Read
 	default:
 		ev.What = Opened
 	}
 	placed := w.place(fd, pid, p, &ev)
+	if placed && ev.What != Wrote && w.isDir(fd, ev) {
+		ev.What = Listed
+	}
 	if placed {
 		ev.Who = w.Who.Of(pid, ev.Path)
 	}
@@ -317,6 +332,20 @@ func (w *Watcher) handle(mask uint64, fd, pid int) {
 		t := ev.Time
 		d.LastEvent = &t
 	}
+}
+
+// isDir says whether the event is about a folder; the notice itself does not.
+// Pool paths are not asked: that would be a question to mergerfs, and the event
+// of the disk underneath answers it.
+func (w *Watcher) isDir(fd int, ev Event) bool {
+	w.mu.Lock()
+	m, ok := mountOf(ev.Path, w.tracker.Mounts)
+	w.mu.Unlock()
+	if ok && m.Mergerfs() && !ev.Inside {
+		return false
+	}
+	var st syscall.Stat_t // what the kernel holds about an open file
+	return syscall.Fstat(fd, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFDIR
 }
 
 // clip bounds the memory one name can take.

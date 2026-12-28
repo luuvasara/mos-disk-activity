@@ -15,9 +15,10 @@ mkdir -p /mnt/p /var/mergerfs/p/disk1/a /var/mergerfs/p/disk2/b
 dd if=/dev/urandom of=/var/mergerfs/p/disk1/a/one bs=1M count=16 status=none
 echo two >/var/mergerfs/p/disk2/b/two
 echo three >/var/mergerfs/p/disk2/b/three
-pool() { mergerfs -o defaults,allow_other,use_ino,cache.files=off,dropcacheonclose=true,category.create=mspmfs /var/mergerfs/p/disk1:/var/mergerfs/p/disk2 /mnt/p; }
+pool() { mergerfs -o defaults,allow_other,use_ino,cache.files=off,dropcacheonclose=true,category.create=mspmfs,minfreespace=1M /var/mergerfs/p/disk1:/var/mergerfs/p/disk2 /mnt/p; }
 pool || exit 1
 sync
+mkdir -p /boot/optional/plugins/disk-activity # MOS makes it at install
 "$B" start >/dev/null || exit 1
 status() { "$B" status >/s.json; }
 # who DISK FILE: the names recorded for a file of a disk
@@ -47,6 +48,7 @@ ok "a busy file costs few events" "[ $n -gt 0 ] && [ $n -lt 100 ]"
 
 # Writing and listing.
 sh -c 'exec 3>/mnt/p/new; echo x >&3; sleep 0.3'
+ok "control: the new file was made" "[ -s /mnt/p/new ]"
 ls /mnt/p/b >/dev/null
 sleep 4; status
 ok "a new file is recorded as written" "jq -e '.entries[]|select(.via==\"/mnt/p/new\" and (.what/4|floor)%2==1)' /s.json"
