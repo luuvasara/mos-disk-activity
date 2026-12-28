@@ -40,10 +40,11 @@ It reads only. It does not open, list or query anything on a disk on its own, an
 | NFS client | `nfsd`; the kernel does not say which client |
 | the same through a mergerfs pool | the same, with the disk that was used |
 
+A read that memory answers is listed like any other, although the disk did no work for it: compare with the time of the disk's last reading or writing.
+
 Not seen at all:
 
 - Asking only for a file's size, date or existence (`stat`), deleting and renaming. These can wake a disk; the page then shows disk I/O with no file access near it.
-- Reads that memory answers without the disk (these do not wake it either).
 - Reads and writes through memory mapping (mmap). The opening of the file is seen.
 - Creating an empty folder, and changes of owner or mode.
 - A whole disk or partition handed to a VM, and file system work such as scrubs, parity syncs and journal writes: only the I/O counter shows them.

@@ -5,7 +5,7 @@
   "repository": "https://github.com/luuvasara/mos-disk-activity",
   "driver": false,
   "settings": true,
-  "icon": "",
+  "icon": "https://raw.githubusercontent.com/luuvasara/mos-templates/main/images/disk-activity.png",
   "homepage": "https://github.com/luuvasara/mos-disk-activity",
   "support": "https://github.com/luuvasara/mos-disk-activity/issues",
   "author": "luuvasara",

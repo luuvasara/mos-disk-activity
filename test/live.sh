@@ -39,6 +39,19 @@ ok "a bind mount in another mount table is translated to the pool path" "jq -e '
 ok "control: the file nobody touched is not listed" "! grep -q three /s.json"
 ok "the pool disks are listed with pool and slot" "jq -e '.disks[]|select(.point==\"/var/mergerfs/p/disk2\" and .pool==\"p\" and .slot==2 and .error==null)' /s.json"
 
+# A read answered from memory is reported too, although the disk does no work.
+reads() { awk -v d="$(basename "$(findmnt -no SOURCE /var/mergerfs/p/disk1)")" '$3 == d {print $4}' /proc/diskstats; }
+f=/var/mergerfs/p/disk1/a/one
+cat $f >/dev/null
+sync
+sleep 11 # the kernel is asked again about busy files
+"$B" clear >/dev/null
+r=$(reads)
+sh -c 'exec 3</var/mergerfs/p/disk1/a/one; head -c 4096 <&3 >/dev/null; sleep 0.3'
+sleep 4; status
+ok "control: the disk did no read for it" "[ -n '$r' ] && [ '$r' = '$(reads)' ]"
+ok "a read answered from memory is recorded" "jq -e '.entries[]|select(.path==\"$f\" and (.what/2|floor)%2==1)' /s.json"
+
 # A busy file: 4096 reads must not mean thousands of events.
 before=$(jq .events /s.json)
 dd if=/mnt/p/a/one of=/dev/null bs=4k status=none

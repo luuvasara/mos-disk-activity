@@ -97,9 +97,9 @@
         </div>
         <p v-if="matching > shown.length" class="text-caption">The newest {{ shown.length }} of {{ matching }} lines are shown.</p>
         <p class="text-caption mt-3">
-          Not seen: asking only for a file's size or date, deleting and renaming, changes of owner or mode, what a
-          program reads through memory mapping after opening, and reads that memory answers without
-          the disk. A network client is named as the file server program (SMB shows its address, NFS does not). A virtual
+          Not seen: asking only for a file's size or date, deleting and renaming, changes of owner or mode, and what a
+          program reads through memory mapping after opening. A read answered from memory is listed too, although the
+          disk did no work for it. A network client is named as the file server program (SMB shows its address, NFS does not). A virtual
           machine is named, not the program inside it, and a disk handed to it whole shows only as disk I/O.
         </p>
       </v-card-text>
