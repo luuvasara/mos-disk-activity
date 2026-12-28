@@ -27,14 +27,15 @@ who() { jq -r --arg d "/var/mergerfs/p/disk$1" --arg f "$2" '.entries[]|select(.
 E
 
 # Each reader stays a moment, as programs do; one that ends at once may be gone
-# before it can be named (the last case shows what is said then).
+# before it can be named, so the shell that opened the file counts as well as the
+# program it started.
 sh -c 'exec 3</mnt/p/a/one; head -c 100000 <&3 >/dev/null; sleep 0.3'
 # another mount table, as a container has
 unshare -m sh -c 'mount --bind /mnt/p/b /opt && exec 3</opt/two && cat <&3 >/dev/null; sleep 0.3'
 sleep 4; status
 ok "the program that read a/one is head, on disk 1" ". /who.sh; who 1 /a/one | grep -qx head"
 ok "control: nothing is recorded for a/one on disk 2" ". /who.sh; [ -z \"\$(who 2 /a/one)\" ]"
-ok "a bind mount in another mount table is translated to the pool path" "jq -e '.entries[]|select(.via==\"/mnt/p/b/two\" and .disk==\"/var/mergerfs/p/disk2\" and .who.name==\"cat\")' /s.json"
+ok "a bind mount in another mount table is translated to the pool path" "jq -e '.entries[]|select(.via==\"/mnt/p/b/two\" and .disk==\"/var/mergerfs/p/disk2\" and (.who.name==\"cat\" or .who.name==\"sh\"))' /s.json"
 ok "control: the file nobody touched is not listed" "! grep -q three /s.json"
 ok "the pool disks are listed with pool and slot" "jq -e '.disks[]|select(.point==\"/var/mergerfs/p/disk2\" and .pool==\"p\" and .slot==2 and .error==null)' /s.json"
 
@@ -65,7 +66,7 @@ mount -o loop,noatime /d1.img /var/mergerfs/p/disk1 && mount -o loop,noatime /d2
 sleep 12
 sh -c 'exec 3</mnt/p/b/three; cat <&3 >/dev/null; sleep 0.3'
 sleep 4; status
-ok "disks mounted again are watched again" "jq -e '.entries[]|select(.via==\"/mnt/p/b/three\" and .who.name==\"cat\")' /s.json"
+ok "disks mounted again are watched again" "jq -e '.entries[]|select(.via==\"/mnt/p/b/three\" and (.who.name==\"cat\" or .who.name==\"sh\"))' /s.json"
 cat /var/mergerfs/p/disk2/b/three >/dev/null
 "$B" stop >/dev/null
 ok "stopped" "[ ! -e /run/mos-disk-activity/socket ]"
