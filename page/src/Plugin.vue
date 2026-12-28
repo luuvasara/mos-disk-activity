@@ -139,7 +139,14 @@ async function poll() {
   if (!document.hidden && !busy.value) {
     await guard(async () => {
       await load();
-      if (ticks++ % 6 === 0) pools.value = await getPools();
+      // Without a fresh answer no disk is called asleep or awake.
+      if (ticks++ % 6 === 0) {
+        pools.value = await getPools().catch((e) => {
+          pools.value = [];
+          ticks = 0;
+          throw e;
+        });
+      }
     });
   }
   if (!gone) timer = setTimeout(poll, 5000);
