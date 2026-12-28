@@ -14,7 +14,8 @@ Open the plugin page:
 
 - One row per disk: asleep or awake (as MOS knows it), who used it last, when a file on it was last accessed and when the disk last did any reading or writing.
 - History below: who, what (opened, read, wrote, listed), which path, which disk, when and how often. Filter it by disk.
-- "Stop watching" and "Start watching", "Save history", "Delete saved", "Clear", and the number of lines kept (100 to 5000, default 1000).
+- Settings: "Watching" (on or off, default on) and "Lines of history kept" (100 to 5000, default 1000).
+- Buttons: "Save history", "Delete saved", "Clear".
 
 To find what wakes a disk: let it fall asleep, wait until it is awake again, and read the newest lines for that disk.
 
@@ -64,6 +65,12 @@ Removing the plugin in MOS stops the watching and deletes the saved history and 
 
 ## Tested
 
-In a privileged container on Linux 7.0 with ext4 disks and a mergerfs pool: naming through the pool, a second mount table as a container has, few events for a busy file, writing, listing, unmounting while watched, and watching again after a remount. The page was checked in a browser with made-up data at phone and desktop widths. Not yet tried on MOS itself: the plugin install, the page inside MOS, real containers and VMs, ZFS, Btrfs, NonRAID arrays, SMB, NFS, arm64, and whether a sleeping disk stays asleep on real hardware.
+In a privileged container on Linux 7.0 with ext4 disks and a mergerfs pool: naming through the pool, a second mount table as a container has, few events for a busy file, writing, listing, unmounting while watched, and watching again after a remount.
+
+On a MOS 0.6.4 test machine (amd64, virtual disks, a mergerfs pool): installed, a Docker container, a shell and a virtual machine's disk image named with the right disk, no added disk I/O from watching and asking, watching again after a restart, the pool unmounted while watched, and removed.
+
+The page was checked in a browser with made-up data at phone and desktop widths.
+
+Not yet tried: sleeping disks, SMB and NFS clients, LXC containers, ZFS, Btrfs, NonRAID arrays, arm64, and the page inside MOS in a browser.
 
 GPL-2.0, see `LICENSE`.

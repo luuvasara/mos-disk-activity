@@ -14,22 +14,42 @@
           until the server restarts, unless you save them.
         </p>
       </v-card-text>
+      <v-card-text class="pt-0">
+        <div class="row">
+          <label class="name" for="s-watching">Watching</label>
+          <div class="control">
+            <v-switch
+              id="s-watching" :model-value="status.running" :disabled="!loaded || busy" color="primary" hide-details
+              density="compact" aria-describedby="s-watching-note" @update:model-value="enable"
+            />
+            <p id="s-watching-note" class="note">
+              {{ !loaded ? 'Not known yet.' : status.running ? 'On: uses of files are recorded.' : 'Off: nothing is recorded, also after a restart.' }}
+              Default: on.
+            </p>
+          </div>
+        </div>
+        <div class="row">
+          <label class="name" for="s-history">Lines of history kept</label>
+          <div class="control">
+            <v-text-field
+              id="s-history" v-model="size" type="number" placeholder="1000" variant="outlined" density="compact"
+              hide-details aria-describedby="s-history-note" @change="resize"
+            />
+            <p id="s-history-note" class="note">
+              100 to 5000, default 1000, ex. 3000 on a busy server. One line is one user of one file; the oldest are
+              dropped. Applies at once.
+            </p>
+          </div>
+        </div>
+      </v-card-text>
       <v-card-actions class="flex-wrap">
-        <v-btn v-if="!status.running" :disabled="!loaded" color="primary" :loading="busy" @click="enable(true)">Start watching</v-btn>
-        <v-btn v-else :loading="busy" @click="enable(false)">Stop watching</v-btn>
-        <Help text="Stop keeps it off after a restart too. Default: on. Save and Clear work only while watching, and Save only when there is something to save." />
         <v-btn :disabled="busy || !status.running || !status.entries.length" @click="act('save')">Save history</v-btn>
-        <Help text="Writes the history to the boot device, /boot/optional/plugins/disk-activity/history.json, readable by root only. It is read back when watching starts. Saving again replaces it." />
+        <Help text="Writes the history to the boot device, /boot/optional/plugins/disk-activity/history.json, readable by root only. It is read back when watching starts. Saving again replaces it. Off while not watching or with nothing to save." />
         <v-btn :disabled="busy || !status.saved_at" @click="act('forget')">Delete saved</v-btn>
         <Help :text="status.saved_at ? `Deletes the copy saved ${ago(status.saved_at, now)}.` : 'Off: nothing has been saved.'" />
         <v-btn :disabled="busy || !status.running" @click="act('clear')">Clear</v-btn>
-        <Help text="Empties the history in memory. A saved copy stays." />
+        <Help text="Empties the history in memory. A saved copy stays. Off while not watching." />
       </v-card-actions>
-      <v-card-text class="pt-0">
-        <v-text-field v-model="size" type="number" label="Lines of history kept" placeholder="1000" density="compact"
-          hint="100 to 5000, default 1000, ex. 3000 on a busy server. One line is one user of one file; the oldest are dropped. Applies at once."
-          persistent-hint style="max-width: 28rem" @change="resize" />
-      </v-card-text>
     </v-card>
 
     <v-alert v-if="status.lost" type="warning" variant="tonal" class="mb-4">
@@ -199,3 +219,30 @@ onUnmounted(() => {
   clearTimeout(timer);
 });
 </script>
+
+<style scoped>
+/* One setting a line: name left, field right, the explanation under the field. */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
+  gap: 4px 24px;
+  max-width: 62rem;
+  padding: 10px 0;
+  border-bottom: 1px solid color-mix(in srgb, rgb(var(--v-theme-on-surface)) 14%, rgb(var(--v-theme-surface)));
+}
+.name { font-size: 0.875rem; font-weight: 500; line-height: 1.35; padding-top: 11px; overflow-wrap: anywhere; }
+.control { min-width: 0; }
+.control > .v-input { max-width: 9rem; }
+.note {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  margin-top: 4px;
+  max-width: 36rem;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 74%, rgb(var(--v-theme-surface)));
+}
+@media (max-width: 960px) {
+  .row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .name { padding-top: 0; }
+}
+</style>
