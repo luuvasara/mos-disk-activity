@@ -64,6 +64,6 @@ Removing the plugin in MOS stops the watching and deletes the saved history and 
 
 ## Tested
 
-In a privileged container on Linux 7.0 with ext4 disks and a mergerfs pool: naming through the pool, a second mount table as a container has, few events for a busy file, writing, listing, unmounting while watched, and watching again after a remount. Not yet tried on MOS itself: the plugin install, the page in a browser, real containers and VMs, ZFS, Btrfs, NonRAID arrays, SMB, NFS, arm64, and whether a sleeping disk stays asleep on real hardware.
+In a privileged container on Linux 7.0 with ext4 disks and a mergerfs pool: naming through the pool, a second mount table as a container has, few events for a busy file, writing, listing, unmounting while watched, and watching again after a remount. The page was checked in a browser with made-up data at phone and desktop widths. Not yet tried on MOS itself: the plugin install, the page inside MOS, real containers and VMs, ZFS, Btrfs, NonRAID arrays, SMB, NFS, arm64, and whether a sleeping disk stays asleep on real hardware.
 
 GPL-2.0, see `LICENSE`.
