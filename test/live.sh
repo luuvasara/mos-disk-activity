@@ -1,0 +1,74 @@
+#!/bin/sh
+# The real kernel and a real mergerfs pool, inside a privileged container: two
+# ext4 "disks" on loop files. Each case names who must be seen with which disk.
+#   usage: live.sh /path/to/mos-disk-activity
+set -u
+B=$1
+apt-get update -qq >/dev/null && apt-get install -qq -y mergerfs fuse3 e2fsprogs jq >/dev/null 2>&1 || exit 1
+fails=0
+ok() { if sh -c "$2" >/dev/null 2>&1; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
+for d in 1 2; do
+	truncate -s 64M /d$d.img && mkfs.ext4 -q /d$d.img || exit 1
+	mkdir -p /var/mergerfs/p/disk$d && mount -o loop,noatime /d$d.img /var/mergerfs/p/disk$d || exit 1
+done
+mkdir -p /mnt/p /var/mergerfs/p/disk1/a /var/mergerfs/p/disk2/b
+dd if=/dev/urandom of=/var/mergerfs/p/disk1/a/one bs=1M count=16 status=none
+echo two >/var/mergerfs/p/disk2/b/two
+echo three >/var/mergerfs/p/disk2/b/three
+pool() { mergerfs -o defaults,allow_other,use_ino,cache.files=off,dropcacheonclose=true,category.create=mspmfs /var/mergerfs/p/disk1:/var/mergerfs/p/disk2 /mnt/p; }
+pool || exit 1
+sync
+"$B" start >/dev/null || exit 1
+status() { "$B" status >/s.json; }
+# who DISK FILE: the names recorded for a file of a disk
+cat >/who.sh <<'E'
+who() { jq -r --arg d "/var/mergerfs/p/disk$1" --arg f "$2" '.entries[]|select(.disk==$d and .path==($d+$f))|.who.name' /s.json; }
+E
+
+# Each reader stays a moment, as programs do; one that ends at once may be gone
+# before it can be named (the last case shows what is said then).
+sh -c 'exec 3</mnt/p/a/one; head -c 100000 <&3 >/dev/null; sleep 0.3'
+# another mount table, as a container has
+unshare -m sh -c 'mount --bind /mnt/p/b /opt && exec 3</opt/two && cat <&3 >/dev/null; sleep 0.3'
+sleep 4; status
+ok "the program that read a/one is head, on disk 1" ". /who.sh; who 1 /a/one | grep -qx head"
+ok "control: nothing is recorded for a/one on disk 2" ". /who.sh; [ -z \"\$(who 2 /a/one)\" ]"
+ok "a bind mount in another mount table is translated to the pool path" "jq -e '.entries[]|select(.via==\"/mnt/p/b/two\" and .disk==\"/var/mergerfs/p/disk2\" and .who.name==\"cat\")' /s.json"
+ok "control: the file nobody touched is not listed" "! grep -q three /s.json"
+ok "the pool disks are listed with pool and slot" "jq -e '.disks[]|select(.point==\"/var/mergerfs/p/disk2\" and .pool==\"p\" and .slot==2 and .error==null)' /s.json"
+
+# A busy file: 4096 reads must not mean thousands of events.
+before=$(jq .events /s.json)
+dd if=/mnt/p/a/one of=/dev/null bs=4k status=none
+sleep 1; status
+n=$(($(jq .events /s.json) - before))
+echo "events for 4096 reads: $n"
+ok "a busy file costs few events" "[ $n -gt 0 ] && [ $n -lt 100 ]"
+
+# Writing and listing.
+sh -c 'exec 3>/mnt/p/new; echo x >&3; sleep 0.3'
+ls /mnt/p/b >/dev/null
+sleep 4; status
+ok "a new file is recorded as written" "jq -e '.entries[]|select(.via==\"/mnt/p/new\" and (.what/4|floor)%2==1)' /s.json"
+ok "a listed folder is recorded" "jq -e '.entries[]|select(.path==\"/var/mergerfs/p/disk2/b\" and (.what/8|floor)%2==1)' /s.json"
+
+"$B" save >/dev/null
+ok "saved, readable by root only" "[ \$(stat -c %a /boot/optional/plugins/disk-activity/history.json) = 600 ]"
+ok "the socket is for root only" "[ \$(stat -c %a /run/mos-disk-activity/socket) = 600 ]"
+# Unmounting must not be held up: MOS stops its pools with this running.
+sleep 11
+dd if=/mnt/p/a/one of=/dev/null bs=4k count=10 status=none
+ok "the pool and its disks unmount while watched" "umount /mnt/p && umount /var/mergerfs/p/disk1 /var/mergerfs/p/disk2"
+mount -o loop,noatime /d1.img /var/mergerfs/p/disk1 && mount -o loop,noatime /d2.img /var/mergerfs/p/disk2 && pool
+sleep 12
+sh -c 'exec 3</mnt/p/b/three; cat <&3 >/dev/null; sleep 0.3'
+sleep 4; status
+ok "disks mounted again are watched again" "jq -e '.entries[]|select(.via==\"/mnt/p/b/three\" and .who.name==\"cat\")' /s.json"
+cat /var/mergerfs/p/disk2/b/three >/dev/null
+"$B" stop >/dev/null
+ok "stopped" "[ ! -e /run/mos-disk-activity/socket ]"
+"$B" remove >/dev/null
+ok "remove deletes the saved history" "[ ! -e /boot/optional/plugins/disk-activity/history.json ]"
+umount /mnt/p && umount /var/mergerfs/p/disk1 /var/mergerfs/p/disk2
+echo "failures: $fails"
+[ "$fails" = 0 ] || { jq -c '.entries[]|[.who.name,.path,.via,.what]' /s.json; jq -c .disks /s.json; exit 1; }
