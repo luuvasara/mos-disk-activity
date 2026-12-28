@@ -20,7 +20,7 @@ function page(api) {
     ...view,
     ...api,
   };
-  const make = new Function(...Object.keys(given), `${script}\nreturn { enable, resize, act, poll, status, size };`);
+  const make = new Function(...Object.keys(given), `${script}\nreturn { enable, resize, act, poll, status, size, disks };`);
   return { ...make(...Object.values(given)), mount: () => Promise.all(mounted.map((f) => f())) };
 }
 
@@ -75,4 +75,22 @@ test('an older status answer does not replace a newer one', async () => {
   waiting[0](answer([{ path: '/old' }]));
   await polling;
   assert.deepEqual(p.status.value.entries, []);
+});
+
+test('without a status answer no disk is called asleep or awake', async () => {
+  let fail = false;
+  const p = page({
+    activity: async () => {
+      if (fail) throw new Error('no answer');
+      return { running: true, disks: [{ point: '/mnt/fast', kind: 'disk', pool: 'fast' }], entries: [] };
+    },
+    getPools: async () => [{ name: 'fast', data_devices: [{ slot: 1, device: '/dev/sda1', powerStatus: 'standby' }] }],
+    getSettings: async () => ({}),
+    saveSettings: async () => {},
+  });
+  await p.poll();
+  assert.equal(p.disks.value[0].state, 'asleep');
+  fail = true;
+  await p.poll();
+  assert.deepEqual(p.disks.value.map((r) => r.state), ['unknown']);
 });

@@ -62,10 +62,9 @@ type Watcher struct {
 	lost    uint64 // queue overflows and failed reads
 	unknown uint64 // events whose file could not be placed
 
-	mountText string
-	theirs    map[asker]placed // mounts read from a process's own table
-	disks     map[string]*Disk
-	counters  map[string]uint64
+	theirs   map[asker]placed // mounts read from a process's own table
+	disks    map[string]*Disk
+	counters map[string]uint64
 }
 
 func sysMark(fd int, flags uint, mask uint64, p string) error {
@@ -113,9 +112,12 @@ func describe(m Mount) *Disk {
 	return d
 }
 
-// mergerfsArgs finds the command line of the mergerfs that serves point.
+// mergerfsArgs finds the command line of the mergerfs that serves point. After
+// a mount over a pool the older program still runs; the newest one counts.
 func (w *Watcher) mergerfsArgs(point string) []string {
 	files, _ := filepath.Glob(w.Proc + "/[0-9]*/comm")
+	var found []string
+	newest := uint64(0)
 	for _, f := range files {
 		if b, err := os.ReadFile(f); err != nil || strings.TrimSpace(string(b)) != "mergerfs" {
 			continue
@@ -126,11 +128,39 @@ func (w *Watcher) mergerfsArgs(point string) []string {
 		}
 		b, err := os.ReadFile(filepath.Join(filepath.Dir(f), "cmdline"))
 		args := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
-		if err == nil && slices.ContainsFunc(args[1:], func(a string) bool { return filepath.Clean(a) == point }) {
-			return args
+		if err != nil || !slices.ContainsFunc(args[1:], func(a string) bool { return filepath.Clean(a) == point }) {
+			continue
+		}
+		if t := started(filepath.Join(filepath.Dir(f), "stat")); found == nil || t > newest {
+			found, newest = args, t
 		}
 	}
-	return nil
+	return found
+}
+
+// started reads when a process began, field 22 of proc_pid_stat(5).
+func started(file string) uint64 {
+	b, _ := os.ReadFile(file)
+	s := string(b)
+	f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+	if len(f) < 20 {
+		return 0
+	}
+	n, _ := strconv.ParseUint(f[19], 10, 64)
+	return n
+}
+
+// branches asks which folders a pool is made of now: disks can be added while it
+// runs. The answer comes from mergerfs's control file, out of its memory; no disk
+// is asked. Without it, the command line says what the pool was started with.
+func (w *Watcher) branches(point string, all []Mount) []string {
+	buf := make([]byte, 64<<10)
+	if n, err := syscall.Getxattr(point+"/.mergerfs", "user.mergerfs.branches", buf); err == nil && n > 0 {
+		if b := Branches([]string{"mergerfs", string(buf[:n]), point}, point, all); b != nil {
+			return b
+		}
+	}
+	return Branches(w.mergerfsArgs(point), point, all)
 }
 
 const noBranches = "the disks of this pool could not be read from mergerfs, so who uses the pool cannot be matched to a disk"
@@ -148,32 +178,26 @@ func (w *Watcher) mark(point string, d *Disk) {
 	}
 }
 
-// Rescan reads the mount table and listens to what is new. Only the roots of
-// mounted file systems are named to the kernel; those are in memory.
+// Rescan reads the mount table and listens to what is mounted. Only the roots of
+// mounted file systems are named to the kernel; those are in memory. Every look
+// asks again for all of them: an unmount and mount between two looks can leave
+// the table as it was.
 func (w *Watcher) Rescan() error {
 	b, err := os.ReadFile(w.Proc + "/self/mountinfo")
 	if err != nil {
 		return err
 	}
+	all := ParseMounts(string(b))
+	watched := Watched(all)
+	// Asked before the lock is taken: a pool that does not answer must not hold
+	// up the rest.
+	for i := range watched {
+		if m := &watched[i]; m.Mergerfs() {
+			m.Branches = w.branches(m.Point, all)
+		}
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	text := string(b)
-	incomplete := false
-	for _, m := range w.tracker.Mounts {
-		incomplete = incomplete || m.Mergerfs() && m.Branches == nil
-	}
-	if text == w.mountText && !incomplete {
-		// The kernel gives a new mount the number of one that just went, so an
-		// unmount and mount between two looks leaves the table as it was. Asking
-		// again for what is already watched changes nothing.
-		for _, m := range w.tracker.Mounts {
-			w.mark(m.Point, w.disks[m.Point])
-		}
-		return nil
-	}
-	w.mountText = text
-	all := ParseMounts(text)
-	watched := Watched(all)
 	now := map[string]bool{}
 	for i := range watched {
 		m := &watched[i]
@@ -186,7 +210,6 @@ func (w *Watcher) Rescan() error {
 		}
 		w.mark(m.Point, d)
 		if m.Mergerfs() {
-			m.Branches = Branches(w.mergerfsArgs(m.Point), m.Point, all)
 			switch {
 			case m.Branches == nil && d.Error == "":
 				d.Error = noBranches
@@ -325,7 +348,14 @@ func (w *Watcher) handle(mask uint64, fd, pid int) {
 	if err != nil {
 		return
 	}
-	p = strings.TrimSuffix(p, " (deleted)")
+	// The kernel adds this to the name of a removed file. A file can also just
+	// be called that, so the mark is taken off only when no name is left.
+	if name, ok := strings.CutSuffix(p, " (deleted)"); ok {
+		var st syscall.Stat_t
+		if syscall.Fstat(fd, &st) == nil && st.Nlink == 0 {
+			p = name
+		}
+	}
 	ev := Event{Time: time.Now()}
 	// The kernel may merge several happenings to one file into one notice.
 	if mask&fanAccess != 0 {

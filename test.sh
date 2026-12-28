@@ -12,8 +12,12 @@ on() { # a command, here or on the build host
 	if [ -n "${BUILD_HOST:-}" ]; then ssh "$BUILD_HOST" "${BUILD_WRAP:-} $1"; else sh -c "${BUILD_WRAP:-} $1"; fi
 }
 
-tar -c go.mod main.go main_test.go saved.go internal functions settings.json maintainer.json plugins test build.sh test.sh |
-	on "docker run --rm -i $limits $golang sh -euc 'mkdir /w; cd /w; tar x
+# Each archive is made first: in a pipe a failed tar would go unnoticed.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+tar -cf "$tmp/src.tar" go.mod main.go main_test.go saved.go internal functions settings.json maintainer.json plugins test build.sh test.sh
+on "docker run --rm -i $limits $golang sh -euc 'mkdir /w; cd /w; tar x
 		apt-get update -qq >&2; apt-get install -qq -y --no-install-recommends jq shellcheck >&2
 		gofmt -d . >&2
 		test -z \"\$(gofmt -l .)\"
@@ -21,15 +25,13 @@ tar -c go.mod main.go main_test.go saved.go internal functions settings.json mai
 		GOARCH=arm64 go vet ./...
 		shellcheck -S warning functions build.sh test.sh test/live.sh
 		for f in settings.json maintainer.json plugins/*.json; do jq -e . \$f >/dev/null; done
-		go test -p 2 -count=1 -v ./...'"
+		go test -p 2 -count=1 -v ./...'" <"$tmp/src.tar"
 
 # The real kernel and mergerfs.
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-tar -c go.mod main.go saved.go internal test/live.sh |
-	on "docker run --rm -i $limits $golang sh -euc 'mkdir /w; cd /w; tar x; CGO_ENABLED=0 go build -p 2 -o mos-disk-activity . >&2; tar c mos-disk-activity test/live.sh'" >"$tmp/live.tar"
+tar -cf "$tmp/live-src.tar" go.mod main.go saved.go internal test/live.sh
+on "docker run --rm -i $limits $golang sh -euc 'mkdir /w; cd /w; tar x; CGO_ENABLED=0 go build -p 2 -o mos-disk-activity . >&2; tar c mos-disk-activity test/live.sh'" <"$tmp/live-src.tar" >"$tmp/live.tar"
 on "docker run --rm -i --privileged $limits $debian sh -euc 'mkdir /w; cd /w; tar x; sh test/live.sh /w/mos-disk-activity'" <"$tmp/live.tar"
 
 # The page's own logic.
-tar -c page/package.json page/src/view.js page/src/Plugin.vue page/test |
-	on "docker run --rm -i $limits $node sh -euc 'mkdir /w; cd /w; tar x; node --test page/test/*.test.js'"
+tar -cf "$tmp/page.tar" page/package.json page/src/view.js page/src/Plugin.vue page/test
+on "docker run --rm -i $limits $node sh -euc 'mkdir /w; cd /w; tar x; node --test page/test/*.test.js'" <"$tmp/page.tar"

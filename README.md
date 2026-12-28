@@ -27,7 +27,7 @@ The Linux kernel reports file accesses (fanotify) on each mounted disk and pool 
 
 In a mergerfs pool the program opens a file in the pool and mergerfs opens it on one disk. Both are reported; the two are joined by the file's name, so the history shows the program and the disk.
 
-It reads only. It does not open, list or query anything on a disk on its own, and runs no SMART commands. The disk states come from MOS, which asks with `smartctl -n standby`.
+It reads only. It does not open, list or query anything on a disk on its own, and runs no SMART commands. Every 10 seconds it asks each mergerfs pool which folders it is made of, so a disk added to a running pool is named too. The disk states come from MOS, which asks with `smartctl -n standby`.
 
 ## Who can be named, and who cannot
 
@@ -50,7 +50,7 @@ Not seen at all:
 - A whole disk or partition handed to a VM, and file system work such as scrubs, parity syncs and journal writes: only the I/O counter shows them.
 - A program that ends within microseconds may be listed as "a program that had already ended", ex. `cat` on a small file.
 - For a file that stays busy, the kernel is asked to report it again only every 10 seconds. A second program that already had the file open can appear up to 10 seconds late.
-- Two programs that use the same pool file within 15 seconds are both listed, also if only one of them reached the disk.
+- Two programs that use the same pool file within 15 seconds are both listed, each with what it was seen doing, and marked: mergerfs does not say which of them the disk worked for.
 
 ## Privacy
 
@@ -66,7 +66,7 @@ Removing the plugin in MOS stops the watching and deletes the saved history and 
 
 ## Tested
 
-In a privileged container on Linux 7.0 with ext4 disks and a mergerfs pool: naming through the pool, a second mount table as a container has, few events for a busy file, writing, listing, unmounting while watched, and watching again after a remount.
+In a privileged container on Linux 7.0 with ext4 disks and a mergerfs pool: naming through the pool, a second mount table as a container has, few events for a busy file, writing, listing, unmounting while watched, a disk added to a running pool, and watching again after a remount.
 
 On a MOS 0.6.4 test machine (amd64, virtual disks, a mergerfs pool): installed, a Docker container, a shell and a virtual machine's disk image named with the right disk, no added disk I/O from watching and asking, watching again after a restart, the pool unmounted while watched, and removed.
 

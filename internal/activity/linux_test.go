@@ -110,3 +110,38 @@ func TestReusedMountID(t *testing.T) {
 		t.Fatal("taken for the watched mount:", got)
 	}
 }
+
+// After a mount over a pool both mergerfs programs run; the newer one serves it.
+func TestNewestMergerfsServesTheMountPoint(t *testing.T) {
+	proc := t.TempDir()
+	for pid, p := range map[int]struct {
+		start  int
+		branch string
+	}{5: {100, "/old"}, 9: {200, "/new"}} {
+		dir := fmt.Sprintf("%s/%d", proc, pid)
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(dir+"/comm", []byte("mergerfs\n"), 0o644)
+		os.WriteFile(dir+"/cmdline", []byte("mergerfs\x00"+p.branch+"\x00/mnt/p\x00"), 0o644)
+		os.WriteFile(dir+"/stat", []byte(fmt.Sprintf("%d (mergerfs) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0\n", pid, p.start)), 0o644)
+	}
+	w := Watcher{Proc: proc}
+	if a := w.mergerfsArgs("/mnt/p"); len(a) < 2 || a[1] != "/new" {
+		t.Fatal(a)
+	}
+}
+
+func TestFileNamedDeletedKeepsItsName(t *testing.T) {
+	w, p, open := realFile(t, "notes (deleted)")
+	w.handle(fanOpen, open(), os.Getppid())
+	if e := w.tracker.Entries(); len(e) != 1 || e[0].Path != p {
+		t.Fatalf("%+v", e)
+	}
+	// Control: a file that really is gone is named without the kernel's mark.
+	w, p, open = realFile(t, "gone")
+	fd := open()
+	os.Remove(p)
+	w.handle(fanOpen, fd, os.Getppid())
+	if e := w.tracker.Entries(); len(e) != 1 || e[0].Path != p {
+		t.Fatalf("%+v", e)
+	}
+}

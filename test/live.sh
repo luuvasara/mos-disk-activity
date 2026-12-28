@@ -4,7 +4,7 @@
 #   usage: live.sh /path/to/mos-disk-activity
 set -u
 B=$1
-apt-get update -qq >/dev/null && apt-get install -qq -y mergerfs fuse3 e2fsprogs jq >/dev/null 2>&1 || exit 1
+apt-get update -qq >/dev/null && apt-get install -qq -y mergerfs fuse3 e2fsprogs jq attr >/dev/null 2>&1 || exit 1
 fails=0
 ok() { if sh -c "$2" >/dev/null 2>&1; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 for d in 1 2; do
@@ -80,13 +80,22 @@ sleep 4; status
 ok "a new file is recorded as written" "jq -e '.entries[]|select(.via==\"/mnt/p/new\" and (.what/4|floor)%2==1)' /s.json"
 ok "a listed folder is recorded" "jq -e '.entries[]|select(.path==\"/var/mergerfs/p/disk2/b\" and (.what/8|floor)%2==1)' /s.json"
 
+# A disk added to the running pool, as MOS's pool functions can: no new mergerfs.
+truncate -s 64M /d3.img && mkfs.ext4 -q /d3.img && mkdir /var/mergerfs/p/disk3 && mount -o loop,noatime /d3.img /var/mergerfs/p/disk3
+echo added >/var/mergerfs/p/disk3/added
+ok "control: the pool takes a new disk while running" "setfattr -n user.mergerfs.branches -v '+>/var/mergerfs/p/disk3' /mnt/p/.mergerfs && [ -s /mnt/p/added ]"
+sleep 12
+sh -c 'exec 3</mnt/p/added; cat <&3 >/dev/null; sleep 0.3'
+sleep 4; status
+ok "the added disk is named, without a restart" "jq -e '.entries[]|select(.via==\"/mnt/p/added\" and .disk==\"/var/mergerfs/p/disk3\")' /s.json"
+
 "$B" save >/dev/null
 ok "saved, readable by root only" "[ \$(stat -c %a /boot/optional/plugins/disk-activity/history.json) = 600 ]"
 ok "the socket is for root only" "[ \$(stat -c %a /run/mos-disk-activity/socket) = 600 ]"
 # Unmounting must not be held up: MOS stops its pools with this running.
 sleep 11
 dd if=/mnt/p/a/one of=/dev/null bs=4k count=10 status=none
-ok "the pool and its disks unmount while watched" "umount /mnt/p && umount /var/mergerfs/p/disk1 /var/mergerfs/p/disk2"
+ok "the pool and its disks unmount while watched" "umount /mnt/p && umount /var/mergerfs/p/disk1 /var/mergerfs/p/disk2 /var/mergerfs/p/disk3"
 mount -o loop,noatime /d1.img /var/mergerfs/p/disk1 && mount -o loop,noatime /d2.img /var/mergerfs/p/disk2 && pool
 sleep 12
 sh -c 'exec 3</mnt/p/b/three; cat <&3 >/dev/null; sleep 0.3'

@@ -234,16 +234,24 @@ func stop() error {
 	if _, err := ask("quit"); err != nil && !errors.Is(err, errStopped) {
 		return err
 	}
+	// The socket goes first; the daemon has ended when its lock is free.
 	for range 50 {
-		if _, err := os.Lstat(socket()); errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if _, err := ask("status"); errors.Is(err, errStopped) {
+		if ended() {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	return errors.New("the watching did not stop")
+}
+
+// ended says that no daemon holds the lock.
+func ended() bool {
+	lock, err := os.Open(filepath.Join(runtimeDir, "lock"))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	defer lock.Close()
+	return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
 }
 
 func boot() error {

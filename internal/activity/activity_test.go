@@ -297,3 +297,57 @@ func TestPoolOfPoolsDiskNoticeLast(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// mergerfs does not say for whom it reads or writes.
+func TestSharedPoolFileCreditsNobodyWithAnothersWork(t *testing.T) {
+	other := Actor{Kind: "container", Name: "backup"}
+	disk := ev("/var/mergerfs/p/disk2/f", merger, 2*time.Millisecond)
+	disk.What = Wrote
+	looks := ev("/mnt/p/f", other, time.Millisecond)
+	looks.What = Opened
+	late := looks
+	late.Time = t0.Add(3 * time.Millisecond)
+	for name, events := range map[string][]Event{
+		"both before the disk": {ev("/mnt/p/f", app, 0), looks, disk},
+		"one after the disk":   {ev("/mnt/p/f", app, 0), disk, late},
+	} {
+		tr := NewTracker(100)
+		tr.Mounts = watched(t)
+		for _, e := range events {
+			tr.Add(e)
+		}
+		got := map[string]Entry{}
+		for _, e := range tr.Entries() {
+			got[e.Who.Name] = e
+		}
+		if name == "both before the disk" && (got["plex"].What != Read || got["backup"].What != Opened) {
+			t.Errorf("%s: plex %d, backup %d", name, got["plex"].What, got["backup"].What)
+		}
+		if got["backup"].What != Opened || got["plex"].What&Read == 0 {
+			t.Errorf("%s: plex %d, backup %d", name, got["plex"].What, got["backup"].What)
+		}
+		if !got["plex"].Shared || !got["backup"].Shared {
+			t.Errorf("%s: not marked as shared: %+v", name, got)
+		}
+	}
+	// Control: one program alone is certain.
+	tr := NewTracker(100)
+	tr.Mounts = watched(t)
+	tr.Add(ev("/mnt/p/f", app, 0))
+	tr.Add(disk)
+	if e := tr.Entries(); len(e) != 1 || e[0].Shared {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestListedPoolFolder(t *testing.T) {
+	tr := NewTracker(100)
+	tr.Mounts = watched(t)
+	d := ev("/var/mergerfs/p/disk2/b", merger, 0)
+	d.What = Listed
+	tr.Add(d)
+	tr.Add(ev("/mnt/p/b", app, time.Millisecond))
+	if e := tr.Entries(); len(e) != 1 || e[0].What != Listed {
+		t.Fatalf("%+v", e)
+	}
+}

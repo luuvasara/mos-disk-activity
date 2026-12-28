@@ -26,6 +26,7 @@ type Entry struct {
 	What   int       `json:"what"`
 	Who    Actor     `json:"who"`
 	Inside bool      `json:"inside,omitempty"` // Path is only known inside a private mount
+	Shared bool      `json:"shared,omitempty"` // more than one program used the pool file
 }
 
 // Event is one notice of the kernel, already named.
@@ -48,9 +49,13 @@ type leaf struct {
 	disk, path string
 	what       int
 	at         time.Time
-	who        Actor // mergerfs
-	matched    bool
+	who        Actor    // mergerfs
+	passed     bool     // handed on to the pool above
+	named      *[]named // who was named for this disk file, at any pool level
 }
+
+// named is a history line written for one disk file, and whose it is.
+type named struct{ entry, who string }
 
 // How long the two halves of an access through a pool wait for each other. The
 // kernel is asked to stay quiet about a busy file for up to Quiet, so a program
@@ -83,7 +88,7 @@ func NewTracker(limit int) *Tracker {
 	return &Tracker{Limit: limit, entries: map[string]*Entry{}, asked: map[string]map[string]seen{}, waiting: map[string]map[string]*leaf{}, through: map[string]link{}}
 }
 
-func (t *Tracker) record(disk, p, via string, what int, who Actor, at time.Time, inside bool) {
+func (t *Tracker) record(disk, p, via string, what int, who Actor, at time.Time, inside bool) string {
 	key := disk + "\x00" + p + "\x00" + via + "\x00" + who.key()
 	e := t.entries[key]
 	if e == nil {
@@ -96,6 +101,28 @@ func (t *Tracker) record(disk, p, via string, what int, who Actor, at time.Time,
 	// Trimmed in steps, so that a full history does not sort on every event.
 	if len(t.entries) > t.Limit+t.Limit/10 {
 		t.trim()
+	}
+	return key
+}
+
+// credit writes the line for a program that used the pool path of the disk file
+// l. mergerfs does not say for whom it reads or writes: a program is shown with
+// what it was itself seen doing, and when more than one used the file every line
+// says so.
+func (t *Tracker) credit(l *leaf, via string, s seen, at time.Time) {
+	what := s.what
+	if l.what&Listed != 0 && what&Wrote == 0 { // a folder is listed, not read
+		what = what&^Read | Listed
+	}
+	who := s.who.key()
+	*l.named = append(*l.named, named{t.record(l.disk, l.path, via, what, s.who, at, false), who})
+	if !slices.ContainsFunc(*l.named, func(n named) bool { return n.who != who }) {
+		return
+	}
+	for _, n := range *l.named {
+		if e := t.entries[n.entry]; e != nil {
+			e.Shared = true
+		}
 	}
 }
 
@@ -129,7 +156,7 @@ func (t *Tracker) Add(ev Event) {
 		if up := uppers(ev.Path, t.Mounts); len(up) > 0 {
 			var leaves []*leaf
 			for _, l := range t.waiting[ev.Path] { // a pool of a pool
-				l.matched = true
+				l.passed = true
 				leaves = append(leaves, l)
 			}
 			if m.Mergerfs() && (len(t.through) < maxWaiting || t.through[ev.Path].up != nil) {
@@ -140,11 +167,11 @@ func (t *Tracker) Add(ev Event) {
 				if m.Mergerfs() {
 					return // no disk has been seen for it
 				}
-				leaves = []*leaf{{disk: m.Point, path: ev.Path, what: ev.What, at: ev.Time, who: ev.Who}}
+				leaves = []*leaf{{disk: m.Point, path: ev.Path, what: ev.What, at: ev.Time, who: ev.Who, named: &[]named{}}}
 			}
 			for _, pp := range up {
 				for _, l := range leaves {
-					t.wait(pp, *l, ev.Time, false, 0)
+					t.wait(pp, *l, ev.Time, 0)
 				}
 			}
 			return
@@ -162,27 +189,22 @@ func (t *Tracker) Add(ev Event) {
 		t.asked[ev.Path][ev.Who.key()] = seen{ev.Who, s.what | ev.What, ev.Time}
 	}
 	for _, l := range t.waiting[ev.Path] {
-		l.matched = true
-		t.record(l.disk, l.path, ev.Path, l.what|ev.What, ev.Who, ev.Time, false)
+		t.credit(l, ev.Path, seen{ev.Who, ev.What, ev.Time}, ev.Time)
 	}
 }
 
 // wait notes that mergerfs opened the disk file l for the pool path pp.
-// matched says that somebody was already named for it further in.
-func (t *Tracker) wait(pp string, l leaf, at time.Time, matched bool, depth int) {
-	l.at, l.matched = at, matched
-	if users := t.asked[pp]; len(users) > 0 {
-		for _, s := range users {
-			if at.Sub(s.at) <= rememberBy {
-				t.record(l.disk, l.path, pp, l.what|s.what, s.who, at, false)
-				l.matched = true
-			}
+func (t *Tracker) wait(pp string, l leaf, at time.Time, depth int) {
+	l.at, l.passed = at, false
+	for _, s := range t.asked[pp] {
+		if at.Sub(s.at) <= rememberBy {
+			t.credit(&l, pp, s, at)
 		}
 	}
 	// pp is an inner pool that was opened for outer ones: pass the file on.
 	if k := t.through[pp]; len(k.up) > 0 && at.Sub(k.at) <= rememberBy && depth < 4 {
 		for _, higher := range k.up {
-			t.wait(higher, l, at, l.matched, depth+1)
+			t.wait(higher, l, at, depth+1)
 		}
 		return
 	}
@@ -195,7 +217,9 @@ func (t *Tracker) wait(pp string, l leaf, at time.Time, matched bool, depth int)
 	}
 	if old := t.waiting[pp][l.path]; old != nil {
 		l.what |= old.what
-		l.matched = l.matched || old.matched
+		if old.named != l.named {
+			*l.named = append(*l.named, *old.named...)
+		}
 	}
 	t.waiting[pp][l.path] = &l
 }
@@ -208,7 +232,7 @@ func (t *Tracker) Tick(now time.Time) {
 			if now.Sub(l.at) < waitFor {
 				continue
 			}
-			if !l.matched {
+			if !l.passed && len(*l.named) == 0 {
 				who := Actor{Kind: "pool", Name: "mergerfs", Note: "who asked through the pool was not seen"}
 				t.record(l.disk, l.path, "", l.what, who, l.at, false)
 			}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -110,5 +111,26 @@ func TestStoppedSaysSo(t *testing.T) {
 	}
 	if err := command(&bytes.Buffer{}, []string{"nonsense"}); err == nil {
 		t.Fatal("accepted")
+	}
+}
+
+// The socket goes before the daemon has ended; only its lock says it has.
+func TestStopWaitsForTheDaemonToEnd(t *testing.T) {
+	places(t)
+	os.MkdirAll(runtimeDir, 0o700)
+	lock, err := os.OpenFile(filepath.Join(runtimeDir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	time.AfterFunc(400*time.Millisecond, func() { lock.Close() })
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(began); d < 400*time.Millisecond {
+		t.Fatal("reported after", d, "with the daemon still there")
 	}
 }

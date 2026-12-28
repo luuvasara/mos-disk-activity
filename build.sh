@@ -21,13 +21,14 @@ on() { # a command, here or on the build host
 	if [ -n "${BUILD_HOST:-}" ]; then ssh "$BUILD_HOST" "${BUILD_WRAP:-} $1"; else sh -c "${BUILD_WRAP:-} $1"; fi
 }
 
-tar -c page/package.json page/package-lock.json page/plugin.config.js page/vite.config.js page/index.html page/src |
-	on "docker run --rm -i $limits $node sh -euc 'mkdir /w; cd /w; tar x; cd page; npm ci --no-audit --no-fund >&2; npm run build >&2; tar c dist'" >"$tmp/page.tar"
+# Each archive is made first: in a pipe a failed tar would go unnoticed.
+tar -cf "$tmp/page-src.tar" page/package.json page/package-lock.json page/plugin.config.js page/vite.config.js page/index.html page/src
+on "docker run --rm -i $limits $node sh -euc 'mkdir /w; cd /w; tar x; cd page; npm ci --no-audit --no-fund >&2; npm run build >&2; tar c dist'" <"$tmp/page-src.tar" >"$tmp/page.tar"
 
 for arch in amd64 arm64; do
 	deb=disk-activity-$version-1+mos-plugin_$arch.deb
-	tar -c LICENSE go.mod main.go saved.go internal -C "$tmp" page.tar |
-		on "docker run --rm -i $limits -e V=$version -e E=$epoch -e D=$deb -e A=$arch $golang sh -euc 'mkdir /w; cd /w; tar x
+	tar -cf "$tmp/src.tar" LICENSE go.mod main.go saved.go internal -C "$tmp" page.tar
+	on "docker run --rm -i $limits -e V=$version -e E=$epoch -e D=$deb -e A=$arch $golang sh -euc 'mkdir /w; cd /w; tar x
 			mkdir -p root/DEBIAN root/usr/bin/plugins root/usr/share/doc/mos-disk-activity root/var/www/mos-plugins
 			CGO_ENABLED=0 GOARCH=\$A go build -p 2 -trimpath -buildvcs=false -ldflags=\"-s -w -buildid=\" -o root/usr/bin/plugins/mos-disk-activity . >&2
 			tar -xf page.tar; cp -R dist/disk-activity root/var/www/mos-plugins/
@@ -38,6 +39,6 @@ for arch in amd64 arm64; do
 			chmod 755 root/usr/bin/plugins/mos-disk-activity
 			find root -exec touch -h -d @\$E {} +
 			SOURCE_DATE_EPOCH=\$E DPKG_DEB_THREADS_MAX=1 dpkg-deb --root-owner-group -Zxz --build root \$D >&2
-			cat \$D'" >"dist/$deb"
+			cat \$D'" <"$tmp/src.tar" >"dist/$deb"
 	(cd dist && md5sum "$deb" | awk '{print $1}' >"$deb.md5" && sha256sum "$deb")
 done

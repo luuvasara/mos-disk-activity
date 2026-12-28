@@ -94,6 +94,7 @@
           <div class="text-caption">
             {{ names[e.disk] || e.disk }}, {{ new Date(e.last).toLocaleString() }} ({{ ago(e.last, now) }}), {{ e.count }} {{ e.count === 1 ? 'time' : 'times' }}
             <span v-if="e.inside">, path inside a private mount</span>
+            <span v-if="e.shared">, other programs used this file too: which of them the disk worked for is not known</span>
           </div>
         </div>
         <p v-if="matching > shown.length" class="text-caption">The newest {{ shown.length }} of {{ matching }} lines are shown.</p>
@@ -157,7 +158,12 @@ let applied = 0;
 
 const load = async () => {
   const n = ++asked;
-  const s = await activity('status');
+  const s = await activity('status').catch((e) => {
+    // Disk states from before are not shown beside a list that is not fresh.
+    pools.value = [];
+    ticks = 0;
+    throw e;
+  });
   if (n < applied) return;
   applied = n;
   status.value = { ...s, disks: s.disks || [], entries: s.entries || [] };
