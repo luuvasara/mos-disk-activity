@@ -275,3 +275,25 @@ func TestIOCounters(t *testing.T) {
 		t.Fatal(io)
 	}
 }
+
+func TestCoveredMountIsNotWatched(t *testing.T) {
+	all := ParseMounts(table + "38 30 0:70 / /var/mergerfs/p/disk1 rw - tmpfs tmpfs rw\n")
+	for _, m := range Watched(all) {
+		if m.Point == "/var/mergerfs/p/disk1" {
+			t.Fatal("the hidden file system is watched:", m.FSType, m.Dev)
+		}
+	}
+}
+
+func TestPoolOfPoolsDiskNoticeLast(t *testing.T) {
+	tr := NewTracker(100)
+	tr.Mounts = append(watched(t), Mount{Point: "/mnt/all", FSType: "fuse.mergerfs", Branches: []string{"/mnt/p/media", "/mnt/fast"}})
+	tr.Add(ev("/mnt/all/f", app, 0))
+	tr.Add(ev("/mnt/p/media/f", merger, time.Millisecond))
+	tr.Add(ev("/var/mergerfs/p/disk1/media/f", merger, 2*time.Millisecond))
+	tr.Tick(t0.Add(time.Minute))
+	want := "plex /var/mergerfs/p/disk1 /var/mergerfs/p/disk1/media/f via=/mnt/all/f"
+	if got := lines(tr); got != want {
+		t.Fatal(got)
+	}
+}

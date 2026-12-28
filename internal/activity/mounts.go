@@ -73,23 +73,21 @@ var diskTypes = map[string]bool{
 // Where MOS mounts pools and disks.
 var roots = []string{"/mnt/", "/var/mergerfs/", "/var/snapraid/"}
 
-// Watched picks the mounts to listen to.
+// Watched picks the mounts to listen to. A later mount on the same folder
+// covers the earlier one, whatever its type: what is covered is not watched.
 func Watched(all []Mount) []Mount {
+	top := map[string]int{}
+	for i, m := range all {
+		top[m.Point] = i
+	}
 	var out []Mount
-	at := map[string]int{}
-	for _, m := range all {
-		if !diskTypes[m.FSType] {
+	for i, m := range all {
+		if top[m.Point] != i || !diskTypes[m.FSType] {
 			continue
 		}
 		for _, r := range roots {
 			if strings.HasPrefix(m.Point, r) {
-				// A later mount on the same folder covers the earlier one.
-				if i, ok := at[m.Point]; ok {
-					out[i] = m
-				} else {
-					at[m.Point] = len(out)
-					out = append(out, m)
-				}
+				out = append(out, m)
 				break
 			}
 		}

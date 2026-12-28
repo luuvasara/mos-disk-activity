@@ -31,5 +31,5 @@ tar -c go.mod main.go saved.go internal test/live.sh |
 on "docker run --rm -i --privileged $limits $debian sh -euc 'mkdir /w; cd /w; tar x; sh test/live.sh /w/mos-disk-activity'" <"$tmp/live.tar"
 
 # The page's own logic.
-tar -c page/package.json page/src/view.js page/test |
+tar -c page/package.json page/src/view.js page/src/Plugin.vue page/test |
 	on "docker run --rm -i $limits $node sh -euc 'mkdir /w; cd /w; tar x; node --test page/test/*.test.js'"

@@ -19,7 +19,7 @@
           <label class="name" for="s-watching">Watching</label>
           <div class="control">
             <v-switch
-              id="s-watching" :model-value="status.running" :disabled="!loaded || busy" color="primary" hide-details
+              id="s-watching" :model-value="status.running" :disabled="!loaded || !ready || busy" color="primary" hide-details
               density="compact" aria-describedby="s-watching-note" @update:model-value="enable"
             />
             <p id="s-watching-note" class="note">
@@ -33,9 +33,10 @@
           <div class="control">
             <v-text-field
               id="s-history" v-model="size" type="number" placeholder="1000" variant="outlined" density="compact"
-              hide-details aria-describedby="s-history-note" @change="resize"
+              hide-details :disabled="!ready || busy" aria-describedby="s-history-note" @change="resize"
             />
             <p id="s-history-note" class="note">
+              {{ ready ? '' : 'Off until the saved settings have been read from the server, so that they are not written over.' }}
               100 to 5000, default 1000, ex. 3000 on a busy server. One line is one user of one file; the oldest are
               dropped. Applies at once.
             </p>
@@ -115,7 +116,7 @@ import { ago, history, label, rows, states, what, who } from './view.js';
 
 const status = ref({ running: false, disks: [], entries: [] });
 const pools = ref([]);
-const settings = ref({ enabled: true, history: 1000 });
+const ready = ref(false); // the saved settings have been read
 const size = ref(1000);
 const only = ref('');
 const error = ref('');
@@ -150,12 +151,29 @@ async function guard(work) {
   }
 }
 
+// Answers can arrive out of order: one asked for earlier never replaces a later one.
+let asked = 0;
+let applied = 0;
+
 const load = async () => {
+  const n = ++asked;
   const s = await activity('status');
+  if (n < applied) return;
+  applied = n;
   status.value = { ...s, disks: s.disks || [], entries: s.entries || [] };
   now.value = Date.now();
   loaded.value = true;
 };
+
+const readSettings = async () => ({ enabled: true, history: 1000, ...(await getSettings()) });
+
+const showSettings = async () => {
+  size.value = (await readSettings()).history;
+  ready.value = true;
+};
+
+// Saves one setting. The others are read just before, so that they stay as they are.
+const change = async (part) => saveSettings({ ...(await readSettings()), ...part });
 
 // One request at a time, and none while the page is not looked at.
 async function poll() {
@@ -170,6 +188,7 @@ async function poll() {
           throw e;
         });
       }
+      if (!ready.value) await showSettings();
     });
   }
   if (!gone) timer = setTimeout(poll, 5000);
@@ -187,8 +206,7 @@ async function act(command) {
 async function enable(on) {
   busy.value = true;
   await guard(async () => {
-    settings.value = { ...settings.value, enabled: on };
-    await saveSettings(settings.value);
+    await change({ enabled: on });
     await activity(on ? 'start' : 'stop');
     await load();
   });
@@ -199,8 +217,7 @@ async function resize() {
   size.value = history(size.value);
   busy.value = true;
   await guard(async () => {
-    settings.value = { ...settings.value, history: size.value };
-    await saveSettings(settings.value);
+    await change({ history: size.value });
     await activity('reload');
     await load();
   });
@@ -208,10 +225,7 @@ async function resize() {
 }
 
 onMounted(async () => {
-  await guard(async () => {
-    settings.value = { enabled: true, history: 1000, ...(await getSettings()) };
-    size.value = settings.value.history;
-  });
+  await guard(showSettings);
   poll();
 });
 onUnmounted(() => {

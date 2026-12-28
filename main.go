@@ -95,7 +95,7 @@ func answer(w *activity.Watcher, word string) reply {
 	case "status":
 		r.Status = w.Status()
 	case "save":
-		if err := writeSaved(dir, savedHistory{At: time.Now(), Entries: w.Status().Entries}); err != nil {
+		if err := writeSaved(dir, savedHistory{At: time.Now(), Entries: w.History()}); err != nil {
 			r.Error = "not saved: " + err.Error()
 		}
 		r.Running = true
@@ -130,6 +130,8 @@ func daemon() error {
 	if err != nil {
 		return err
 	}
+	// Held until the end: a closed file, also one Go tidies away, gives up its lock.
+	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("it is running already")
 	}
@@ -261,7 +263,7 @@ func stoppedReply(out io.Writer) error {
 	if h, err := readSaved(dir); err != nil {
 		return err
 	} else if h.Entries != nil {
-		r.Entries = h.Entries
+		r.Entries = activity.Shorten(h.Entries)
 	}
 	return json.NewEncoder(out).Encode(r)
 }

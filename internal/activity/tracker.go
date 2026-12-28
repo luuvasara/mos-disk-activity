@@ -70,10 +70,17 @@ type Tracker struct {
 	// by pool path: who asked for it, and which disk files were opened for it
 	asked   map[string]map[string]seen
 	waiting map[string]map[string]*leaf
+	// by path of an inner pool: the outer pool paths it was opened for
+	through map[string]link
+}
+
+type link struct {
+	up []string
+	at time.Time
 }
 
 func NewTracker(limit int) *Tracker {
-	return &Tracker{Limit: limit, entries: map[string]*Entry{}, asked: map[string]map[string]seen{}, waiting: map[string]map[string]*leaf{}}
+	return &Tracker{Limit: limit, entries: map[string]*Entry{}, asked: map[string]map[string]seen{}, waiting: map[string]map[string]*leaf{}, through: map[string]link{}}
 }
 
 func (t *Tracker) record(disk, p, via string, what int, who Actor, at time.Time, inside bool) {
@@ -125,15 +132,19 @@ func (t *Tracker) Add(ev Event) {
 				l.matched = true
 				leaves = append(leaves, l)
 			}
+			if m.Mergerfs() && (len(t.through) < maxWaiting || t.through[ev.Path].up != nil) {
+				// The notice of the disk underneath may still come.
+				t.through[ev.Path] = link{up, ev.Time}
+			}
 			if len(leaves) == 0 {
 				if m.Mergerfs() {
-					return // no disk was touched for it
+					return // no disk has been seen for it
 				}
 				leaves = []*leaf{{disk: m.Point, path: ev.Path, what: ev.What, at: ev.Time, who: ev.Who}}
 			}
 			for _, pp := range up {
 				for _, l := range leaves {
-					t.wait(pp, *l, ev.Time)
+					t.wait(pp, *l, ev.Time, false, 0)
 				}
 			}
 			return
@@ -157,8 +168,9 @@ func (t *Tracker) Add(ev Event) {
 }
 
 // wait notes that mergerfs opened the disk file l for the pool path pp.
-func (t *Tracker) wait(pp string, l leaf, at time.Time) {
-	l.at, l.matched = at, false
+// matched says that somebody was already named for it further in.
+func (t *Tracker) wait(pp string, l leaf, at time.Time, matched bool, depth int) {
+	l.at, l.matched = at, matched
 	if users := t.asked[pp]; len(users) > 0 {
 		for _, s := range users {
 			if at.Sub(s.at) <= rememberBy {
@@ -166,6 +178,13 @@ func (t *Tracker) wait(pp string, l leaf, at time.Time) {
 				l.matched = true
 			}
 		}
+	}
+	// pp is an inner pool that was opened for outer ones: pass the file on.
+	if k := t.through[pp]; len(k.up) > 0 && at.Sub(k.at) <= rememberBy && depth < 4 {
+		for _, higher := range k.up {
+			t.wait(higher, l, at, l.matched, depth+1)
+		}
+		return
 	}
 	if len(t.waiting) >= maxWaiting && t.waiting[pp] == nil {
 		t.record(l.disk, l.path, "", l.what, l.who, at, false)
@@ -197,6 +216,11 @@ func (t *Tracker) Tick(now time.Time) {
 		}
 		if len(leaves) == 0 {
 			delete(t.waiting, pp)
+		}
+	}
+	for p, k := range t.through {
+		if now.Sub(k.at) > rememberBy {
+			delete(t.through, p)
 		}
 	}
 	for pp, users := range t.asked {
@@ -239,4 +263,5 @@ func (t *Tracker) Clear() {
 	clear(t.entries)
 	clear(t.asked)
 	clear(t.waiting)
+	clear(t.through)
 }

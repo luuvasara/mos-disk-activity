@@ -63,8 +63,7 @@ type Watcher struct {
 	unknown uint64 // events whose file could not be placed
 
 	mountText string
-	all       map[int]Mount // this namespace, by mount id
-	theirs    map[int]Mount // other namespaces (containers)
+	theirs    map[asker]placed // mounts read from a process's own table
 	disks     map[string]*Disk
 	counters  map[string]uint64
 }
@@ -91,7 +90,7 @@ func New(limit int, proc, docker string) (*Watcher, error) {
 	}
 	return &Watcher{
 		Proc: proc, Who: Who{Proc: proc, Docker: docker}, fd: int(fd), tracker: NewTracker(limit), since: time.Now(),
-		theirs: map[int]Mount{}, disks: map[string]*Disk{}, counters: map[string]uint64{},
+		disks: map[string]*Disk{}, counters: map[string]uint64{},
 	}, nil
 }
 
@@ -174,10 +173,6 @@ func (w *Watcher) Rescan() error {
 	}
 	w.mountText = text
 	all := ParseMounts(text)
-	w.all = map[int]Mount{}
-	for _, m := range all {
-		w.all[m.ID] = m
-	}
 	watched := Watched(all)
 	now := map[string]bool{}
 	for i := range watched {
@@ -207,7 +202,6 @@ func (w *Watcher) Rescan() error {
 		}
 	}
 	w.tracker.Mounts = watched
-	clear(w.theirs)
 	return nil
 }
 
@@ -232,6 +226,48 @@ func devName(dev uint64) string {
 	return fmt.Sprintf("%d:%d", major, minor)
 }
 
+// asker is a process and the number of a mount it opened a file through.
+type asker struct{ pid, id int }
+
+type placed struct {
+	m  Mount
+	at time.Time
+}
+
+// mountLine finds the mount with number id in the text of a mountinfo file.
+func mountLine(text string, id int) (Mount, bool) {
+	start := strconv.Itoa(id) + " "
+	for line := range strings.Lines(text) {
+		if strings.HasPrefix(line, start) {
+			if m := ParseMounts(line); len(m) == 1 {
+				return m[0], true
+			}
+		}
+	}
+	return Mount{}, false
+}
+
+// mountAs gives the mount id as the process pid has it. A number is used again
+// once its mount is gone, so the process's own table is read every time; it is
+// held in memory. Only for a process that has just ended is the last answer
+// about it taken.
+func (w *Watcher) mountAs(pid, id int) (Mount, bool) {
+	k := asker{pid, id}
+	b, err := os.ReadFile(fmt.Sprintf("%s/%d/mountinfo", w.Proc, pid))
+	if err != nil || len(b) == 0 {
+		old, ok := w.theirs[k]
+		return old.m, ok && time.Since(old.at) < Quiet
+	}
+	m, ok := mountLine(string(b), id)
+	if ok {
+		if w.theirs == nil || len(w.theirs) > 4000 {
+			w.theirs = map[asker]placed{}
+		}
+		w.theirs[k] = placed{m, time.Now()}
+	}
+	return m, ok
+}
+
 // place turns what the kernel gave for an open file into a path of this server.
 // A container has its own mount table, so its paths are translated.
 func (w *Watcher) place(fd, pid int, p string, ev *Event) bool {
@@ -240,27 +276,14 @@ func (w *Watcher) place(fd, pid int, p string, ev *Event) bool {
 	defer w.mu.Unlock()
 	watched := w.tracker.Mounts
 	for _, m := range watched {
-		if m.ID == id {
+		// The path must fit too: the number may have gone to another mount
+		// since the table was read.
+		if _, fits := under(p, m.Point); m.ID == id && fits {
 			ev.Path = p
 			return true
 		}
 	}
-	m, ok := w.all[id]
-	if !ok {
-		m, ok = w.theirs[id]
-	}
-	if !ok {
-		if b, err := os.ReadFile(fmt.Sprintf("%s/%d/mountinfo", w.Proc, pid)); err == nil {
-			if len(w.theirs) > 4000 {
-				clear(w.theirs)
-			}
-			for _, t := range ParseMounts(string(b)) {
-				w.theirs[t.ID] = t
-			}
-			m, ok = w.theirs[id]
-		}
-	}
-	if ok {
+	if m, ok := w.mountAs(pid, id); ok {
 		if h, ok := hostPath(p, m, watched); ok {
 			ev.Path = h
 			return true
@@ -304,16 +327,18 @@ func (w *Watcher) handle(mask uint64, fd, pid int) {
 	}
 	p = strings.TrimSuffix(p, " (deleted)")
 	ev := Event{Time: time.Now()}
-	switch {
-	case mask&fanModify != 0:
-		ev.What = Wrote
-	case mask&fanAccess != 0:
-		ev.What = Read
-	default:
+	// The kernel may merge several happenings to one file into one notice.
+	if mask&fanAccess != 0 {
+		ev.What |= Read
+	}
+	if mask&fanModify != 0 {
+		ev.What |= Wrote
+	}
+	if ev.What == 0 {
 		ev.What = Opened
 	}
 	placed := w.place(fd, pid, p, &ev)
-	if placed && ev.What != Wrote && w.isDir(fd, ev) {
+	if placed && ev.What&Wrote == 0 && w.isDir(fd, ev) {
 		ev.What = Listed
 	}
 	if placed {
@@ -326,7 +351,6 @@ func (w *Watcher) handle(mask uint64, fd, pid int) {
 		return
 	}
 	w.events++
-	ev.Path = clip(ev.Path)
 	w.tracker.Add(ev)
 	disk := ev.Disk
 	if m, ok := mountOf(ev.Path, w.tracker.Mounts); ok && !ev.Inside {
@@ -352,7 +376,15 @@ func (w *Watcher) isDir(fd int, ev Event) bool {
 	return syscall.Fstat(fd, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFDIR
 }
 
-// clip bounds the memory one name can take.
+// Shorten cuts long names for showing. The history itself keeps them whole:
+// they say which pool and disk a file is on, and tell two files apart.
+func Shorten(e []Entry) []Entry {
+	for i := range e {
+		e[i].Path, e[i].Via = clip(e[i].Path), clip(e[i].Via)
+	}
+	return e
+}
+
 func clip(p string) string {
 	if len(p) > 400 {
 		return "..." + strings.ToValidUTF8(p[len(p)-397:], "")
@@ -473,12 +505,19 @@ type Status struct {
 func (w *Watcher) Status() Status {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	s := Status{Running: true, Since: w.since, Limit: w.tracker.Limit, Events: w.events, Lost: w.lost, Unknown: w.unknown, Disks: []Disk{}, Entries: w.tracker.Entries()}
+	s := Status{Running: true, Since: w.since, Limit: w.tracker.Limit, Events: w.events, Lost: w.lost, Unknown: w.unknown, Disks: []Disk{}, Entries: Shorten(w.tracker.Entries())}
 	for _, d := range w.disks {
 		s.Disks = append(s.Disks, *d)
 	}
 	slices.SortFunc(s.Disks, func(a, b Disk) int { return strings.Compare(a.Point, b.Point) })
 	return s
+}
+
+// History gives every line with its whole names, for saving.
+func (w *Watcher) History() []Entry {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.tracker.Entries()
 }
 
 func (w *Watcher) Load(e []Entry) {

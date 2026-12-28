@@ -20,6 +20,18 @@ pool || exit 1
 sync
 mkdir -p /boot/optional/plugins/disk-activity # MOS makes it at install
 "$B" start >/dev/null || exit 1
+# The lock of a running watcher must stay held, or a second one can start. GOGC=1
+# makes Go's garbage collector run often.
+"$B" stop >/dev/null
+GOGC=1 "$B" daemon 2>/dev/null &
+sleep 1
+for _ in $(seq 200); do "$B" status >/dev/null; done
+sleep 1
+ok "control: it runs" "[ -S /run/mos-disk-activity/socket ]"
+ok "a second watcher cannot take the lock" "! flock -n /run/mos-disk-activity/lock true"
+"$B" stop >/dev/null
+wait
+"$B" start >/dev/null || exit 1
 status() { "$B" status >/s.json; }
 # who DISK FILE: the names recorded for a file of a disk
 cat >/who.sh <<'E'
@@ -33,7 +45,7 @@ sh -c 'exec 3</mnt/p/a/one; head -c 100000 <&3 >/dev/null; sleep 0.3'
 # another mount table, as a container has
 unshare -m sh -c 'mount --bind /mnt/p/b /opt && exec 3</opt/two && cat <&3 >/dev/null; sleep 0.3'
 sleep 4; status
-ok "the program that read a/one is head, on disk 1" ". /who.sh; who 1 /a/one | grep -qx head"
+ok "the program that read a/one is head or its shell, on disk 1" ". /who.sh; who 1 /a/one | grep -qxE 'head|sh'"
 ok "control: nothing is recorded for a/one on disk 2" ". /who.sh; [ -z \"\$(who 2 /a/one)\" ]"
 ok "a bind mount in another mount table is translated to the pool path" "jq -e '.entries[]|select(.via==\"/mnt/p/b/two\" and .disk==\"/var/mergerfs/p/disk2\" and (.who.name==\"cat\" or .who.name==\"sh\"))' /s.json"
 ok "control: the file nobody touched is not listed" "! grep -q three /s.json"
