@@ -121,6 +121,10 @@ func (w *Watcher) mergerfsArgs(point string) []string {
 		if b, err := os.ReadFile(f); err != nil || strings.TrimSpace(string(b)) != "mergerfs" {
 			continue
 		}
+		// A container may call a program anything; it does not serve our pools.
+		if b, err := os.ReadFile(filepath.Join(filepath.Dir(f), "cgroup")); err == nil && (dockerRe.Match(b) || lxcRe.Match(b)) {
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join(filepath.Dir(f), "cmdline"))
 		args := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
 		if err == nil && slices.ContainsFunc(args[1:], func(a string) bool { return filepath.Clean(a) == point }) {

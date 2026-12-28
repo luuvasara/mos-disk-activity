@@ -15,9 +15,9 @@
         </p>
       </v-card-text>
       <v-card-actions class="flex-wrap">
-        <v-btn v-if="!status.running" color="primary" :loading="busy" @click="enable(true)">Start watching</v-btn>
+        <v-btn v-if="!status.running" :disabled="!loaded" color="primary" :loading="busy" @click="enable(true)">Start watching</v-btn>
         <v-btn v-else :loading="busy" @click="enable(false)">Stop watching</v-btn>
-        <Help text="Stop keeps it off after a restart too. Default: on." />
+        <Help text="Stop keeps it off after a restart too. Default: on. Save and Clear work only while watching, and Save only when there is something to save." />
         <v-btn :disabled="busy || !status.running || !status.entries.length" @click="act('save')">Save history</v-btn>
         <Help text="Writes the history to the boot device, /boot/optional/plugins/disk-activity/history.json, readable by root only. It is read back when watching starts. Saving again replaces it." />
         <v-btn :disabled="busy || !status.saved_at" @click="act('forget')">Delete saved</v-btn>
@@ -100,13 +100,15 @@ const size = ref(1000);
 const only = ref('');
 const error = ref('');
 const busy = ref(false);
+const loaded = ref(false);
 const now = ref(Date.now());
 
-const state = computed(() =>
-  status.value.running
+const state = computed(() => {
+  if (!loaded.value) return 'Asking the server whether it is watching.';
+  return status.value.running
     ? `Watching since ${new Date(status.value.since).toLocaleString()}, ${status.value.events} file accesses seen.`
-    : 'Not watching. The list below is the saved copy, if there is one.',
-);
+    : 'Not watching. The list below is the saved copy, if there is one.';
+});
 const disks = computed(() => rows(status.value, pools.value));
 const unmatched = computed(() => status.value.disks.filter((d) => d.kind === 'pool' && d.error));
 const names = computed(() => Object.fromEntries(status.value.disks.map((d) => [d.point, label(d)])));
@@ -132,6 +134,7 @@ const load = async () => {
   const s = await activity('status');
   status.value = { ...s, disks: s.disks || [], entries: s.entries || [] };
   now.value = Date.now();
+  loaded.value = true;
 };
 
 // One request at a time, and none while the page is not looked at.
