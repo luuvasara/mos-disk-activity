@@ -70,8 +70,10 @@ In a privileged container on Linux 7.0 with ext4 disks and a mergerfs pool: nami
 
 On a MOS 0.6.4 test machine (amd64, virtual disks, a mergerfs pool): installed, a Docker container, a shell and a virtual machine's disk image named with the right disk, no added disk I/O from watching and asking, watching again after a restart, the pool unmounted while watched, and removed.
 
+On a NAS with real disks running MOS 0.6.4, version 0.1.1 with a NonRAID array and a mergerfs pool on it: two disks put to sleep stayed asleep for five minutes while the history was read every 20 seconds. A read then woke one disk, and the program was named.
+
 The page was checked in a browser with made-up data at phone and desktop widths.
 
-Not yet tried: sleeping disks, SMB and NFS clients, LXC containers, ZFS, Btrfs, NonRAID arrays, arm64, and the page inside MOS in a browser.
+Not yet tried: SMB and NFS clients, LXC containers, ZFS, Btrfs, arm64, and the page inside MOS in a browser.
 
 GPL-2.0, see `LICENSE`.
