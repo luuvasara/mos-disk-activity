@@ -1,3 +1,5 @@
+<img src="images/disk-activity.png" alt="Disk Activity icon" width="96" align="right">
+
 # mos-disk-activity
 
 A plugin for [MOS](https://docs.mos-official.net/), the Modular Operating System for servers and homelabs. It shows disk activity on a NAS (network-attached storage): which Docker container, LXC container, virtual machine (VM) or program keeps a hard disk awake or busy, which file or folder it used, and when. Use it to find out why a disk does not spin down.
