@@ -8,7 +8,7 @@ mos_start() {
 }
 
 install() {
-	/usr/bin/plugins/mos-disk-activity boot
+	/usr/bin/plugins/mos-disk-activity restart
 }
 
 plugin_update() {
