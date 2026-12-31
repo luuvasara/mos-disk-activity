@@ -16,7 +16,10 @@ on() { # a command, here or on the build host
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-tar -cf "$tmp/src.tar" go.mod main.go main_test.go saved.go internal functions settings.json maintainer.json plugins test build.sh test.sh
+# no settings.json in the repository: the defaults are in the program, and a file here could replace saved settings
+root=
+[ ! -f settings.json ] || root=settings.json
+tar -cf "$tmp/src.tar" go.mod release_test.go page/plugin.config.js page/vite.config.js $root main.go main_test.go saved.go internal functions maintainer.json plugins test build.sh test.sh
 on "docker run --rm -i $limits $golang sh -euc 'mkdir /w; cd /w; tar x
 		apt-get update -qq >&2; apt-get install -qq -y --no-install-recommends jq shellcheck >&2
 		gofmt -d . >&2
@@ -24,7 +27,7 @@ on "docker run --rm -i $limits $golang sh -euc 'mkdir /w; cd /w; tar x
 		go vet ./...
 		GOARCH=arm64 go vet ./...
 		shellcheck -S warning functions build.sh test.sh test/live.sh
-		for f in settings.json maintainer.json plugins/*.json; do jq -e . \$f >/dev/null; done
+		for f in maintainer.json plugins/*.json; do jq -e . \$f >/dev/null; done
 		go test -p 2 -count=1 -v ./...'" <"$tmp/src.tar"
 
 # The real kernel and mergerfs.
@@ -33,5 +36,5 @@ on "docker run --rm -i $limits $golang sh -euc 'mkdir /w; cd /w; tar x; CGO_ENAB
 on "docker run --rm -i --privileged $limits $debian sh -euc 'mkdir /w; cd /w; tar x; sh test/live.sh /w/mos-disk-activity'" <"$tmp/live.tar"
 
 # The page's own logic.
-tar -cf "$tmp/page.tar" page/package.json page/src/view.js page/src/Plugin.vue page/test
+tar -cf "$tmp/page.tar" page/package.json page/src page/test
 on "docker run --rm -i $limits $node sh -euc 'mkdir /w; cd /w; tar x; node --test page/test/*.test.js'" <"$tmp/page.tar"

@@ -25,5 +25,9 @@ export async function activity(command) {
 // MOS's own list of pools, with the power state of each disk. MOS asks the disks
 // with "smartctl -n standby", which leaves a sleeping disk asleep.
 export const getPools = () => call('/pools');
-export const getSettings = () => call('/mos/plugins/settings/disk-activity');
+// A plugin whose settings were never saved has no file: the page then shows the defaults.
+export const getSettings = () => call('/mos/plugins/settings/disk-activity').catch((e) => {
+  if (/^Settings not found/.test(e.message)) return {};
+  throw e;
+});
 export const saveSettings = (settings) => call('/mos/plugins/settings/disk-activity', settings);
