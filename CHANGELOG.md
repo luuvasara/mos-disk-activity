@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A ZFS pool, and a btrfs pool over several disks, shows "Disk I/O: not measured" with the reason, instead of "not yet" or the counter of one disk.
+- The notice about lost kernel notices gives the number of times they were lost; the kernel does not say how many each time.
 - The hub text says that SMB and NFS access has not been tried yet.
 
 ## 2027.101.1

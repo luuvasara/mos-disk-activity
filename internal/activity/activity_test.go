@@ -351,3 +351,26 @@ func TestListedPoolFolder(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+// A ZFS pool's mount has an anonymous device number and no line in diskstats.
+func TestMountWithoutALineIsSaidNotMeasured(t *testing.T) {
+	proc := t.TempDir()
+	stats := func(text string) {
+		if err := os.WriteFile(filepath.Join(proc, "diskstats"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := Mount{Point: "/mnt/tank", Dev: "0:55", FSType: "zfs", Source: "tank"}
+	w := Watcher{Proc: proc, tracker: NewTracker(100), disks: map[string]*Disk{m.Point: describe(m)}, counters: map[string]uint64{}}
+	w.tracker.Mounts = []Mount{m}
+	stats("8 0 sda 1 0 0 0 1 0 0 0\n")
+	w.Count()
+	if why := w.Status().Disks[0].Unmeasured; !strings.Contains(why, "zfs") || !strings.Contains(why, "/proc/diskstats") {
+		t.Errorf("not said why it is not measured: %q", why)
+	}
+	stats("0 55 tank 1 0 0 0 1 0 0 0\n")
+	w.Count()
+	if why := w.Status().Disks[0].Unmeasured; why != "" {
+		t.Errorf("counted, but still said not measured: %q", why)
+	}
+}

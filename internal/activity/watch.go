@@ -36,14 +36,18 @@ const (
 
 // Disk is what is known about one watched mount.
 type Disk struct {
-	Point     string     `json:"point"`
-	Kind      string     `json:"kind"` // disk or pool (mergerfs)
-	Pool      string     `json:"pool,omitempty"`
-	Slot      int        `json:"slot,omitempty"`
-	Parity    bool       `json:"parity,omitempty"`
-	FSType    string     `json:"fstype"`
-	Device    string     `json:"device,omitempty"`
-	Error     string     `json:"error,omitempty"`
+	Point  string `json:"point"`
+	Kind   string `json:"kind"` // disk or pool (mergerfs)
+	Pool   string `json:"pool,omitempty"`
+	Slot   int    `json:"slot,omitempty"`
+	Parity bool   `json:"parity,omitempty"`
+	FSType string `json:"fstype"`
+	Device string `json:"device,omitempty"`
+	Error  string `json:"error,omitempty"`
+
+	// Why the disk's I/O is not counted; empty when it is.
+	Unmeasured string `json:"io_unmeasured,omitempty"`
+
 	LastEvent *time.Time `json:"last_event,omitempty"`
 	LastIO    *time.Time `json:"last_io,omitempty"`
 	Unnamed   *time.Time `json:"unnamed_io,omitempty"` // I/O with no file access seen near it
@@ -504,8 +508,10 @@ func (w *Watcher) Count() {
 			n, ok = io[filepath.Base(target)]
 		}
 		if !ok {
+			d.Unmeasured = fmt.Sprintf("This file system (%s) has no line of its own in /proc/diskstats, where the kernel counts reads and writes. File accesses are listed as usual; I/O with no file access cannot be shown.", d.FSType)
 			continue
 		}
+		d.Unmeasured = ""
 		old, had := w.counters[m.Point]
 		w.counters[m.Point] = n
 		if !had || n == old {

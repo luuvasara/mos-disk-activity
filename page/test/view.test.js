@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ago, history, power, rows, users, what, who } from '../src/view.js';
+import { ago, history, lostText, power, rows, users, what, who } from '../src/view.js';
 
 const status = {
   disks: [
@@ -58,4 +58,25 @@ test('history size field', () => {
   assert.equal(history(1), 100);
   assert.equal(history(9999999), 5000);
   assert.equal(history('2500'), 2500);
+});
+
+test('disk I/O that is not counted is said so, never "not yet"', () => {
+  const one = { point: '/mnt/z', kind: 'disk', pool: 'z', fstype: 'zfs', io_unmeasured: 'no line' };
+  const two = { point: '/mnt/b', kind: 'disk', pool: 'b', fstype: 'btrfs', last_io: '2027-01-02T10:00:00Z', unnamed_io: '2027-01-02T10:00:00Z' };
+  const single = { ...two, point: '/mnt/s', pool: 's' };
+  const r = rows({ disks: [one, two, single], entries: [] }, [
+    { name: 'b', data_devices: [{ device: '/dev/sda1' }, { device: '/dev/sdb1' }] },
+    { name: 's', data_devices: [{ device: '/dev/sdc1' }] },
+  ]);
+  assert.equal(r[0].unmeasured, 'no line');
+  assert.match(r[1].unmeasured, /btrfs.*several disks/);
+  assert.equal(r[1].lastIO, undefined);
+  assert.equal(r[1].unnamed, undefined);
+  assert.equal(r[2].unmeasured, '');
+  assert.equal(r[2].lastIO, two.last_io);
+});
+
+test('lost notices: the number is of losses, not of notices', () => {
+  assert.match(lostText(1), /^Notices from the kernel were lost \(1 time\)/);
+  assert.match(lostText(3), /\(3 times\).*how many.*incomplete/);
 });

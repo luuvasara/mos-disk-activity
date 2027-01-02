@@ -54,8 +54,7 @@
     </v-card>
 
     <v-alert v-if="status.lost" type="warning" variant="tonal" class="mb-4">
-      {{ status.lost }} notices from the kernel were lost, because more happened at once than could be read, ex. during a
-      large copy. Some uses are missing from the list.
+      {{ lostText(status.lost) }}
     </v-alert>
 
     <v-card v-for="r in disks" :key="r.key" class="mb-2" variant="outlined">
@@ -70,9 +69,10 @@
         <template v-else>
           <div>Last used by: {{ r.users.join(', ') || 'nobody seen' }}</div>
           <div class="text-caption">
-            File access: {{ ago(r.lastEvent, now) }}. Disk I/O: {{ ago(r.lastIO, now) }}
+            File access: {{ ago(r.lastEvent, now) }}. Disk I/O: {{ r.unmeasured ? 'not measured' : ago(r.lastIO, now) }}
             <Help text="Disk I/O is the kernel's count of reads and writes. It can be later than the last file access, because written data reaches the disk up to about 30 seconds after the program wrote it." />
           </div>
+          <div v-if="r.unmeasured" class="text-caption">{{ r.unmeasured }}</div>
           <div v-if="r.unnamed" class="text-caption">
             I/O with no file access near it: {{ ago(r.unnamed, now) }}
             <Help text="The disk worked and no program touched a file, ex. the file system's own housekeeping, a scrub, a parity sync, or a program that only asked for a file's size or date, which the kernel does not report." />
@@ -113,7 +113,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { activity, getPools, getSettings, saveSettings } from './api.js';
 import Help from './Help.vue';
-import { ago, history, label, rows, states, what, who } from './view.js';
+import { ago, history, label, lostText, rows, states, what, who } from './view.js';
 
 const status = ref({ running: false, disks: [], entries: [] });
 const pools = ref([]);

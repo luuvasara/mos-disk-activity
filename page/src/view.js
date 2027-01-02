@@ -40,6 +40,10 @@ export function rows(status, pools) {
     let devices = pool?.data_devices || [];
     if (d.parity) devices = pool?.parity_devices || [];
     if (d.slot) devices = devices.filter((x) => Number(x.slot) === d.slot);
+    // The program counts only the device that is mounted.
+    const unmeasured = d.io_unmeasured || (d.fstype === 'btrfs' && devices.length > 1
+      ? 'This btrfs file system is spread over several disks and only one of them would be counted, so its disk I/O is not shown. File accesses are listed as usual.'
+      : '');
     out.push({
       key: d.point,
       name: label(d),
@@ -47,8 +51,9 @@ export function rows(status, pools) {
       device: devices.map((x) => x.device).join(' ') || d.device || '',
       state: together(devices),
       lastEvent: d.last_event,
-      lastIO: d.last_io,
-      unnamed: d.unnamed_io,
+      lastIO: unmeasured ? undefined : d.last_io,
+      unnamed: unmeasured ? undefined : d.unnamed_io,
+      unmeasured,
       error: d.error,
       users: users(status.entries, d.point),
     });
@@ -97,6 +102,10 @@ export function ago(time, now) {
   if (s < 129600) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} days ago`;
 }
+
+// The kernel queues one notice for a loss, however many it dropped (fanotify(7)).
+export const lostText = (n) =>
+  `Notices from the kernel were lost (${n} ${n === 1 ? 'time' : 'times'}), ex. because more happened at once than could be read during a large copy. The kernel does not say how many, so the list and its counts are incomplete.`;
 
 export const history = (value) => {
   const n = Math.round(Number(value));

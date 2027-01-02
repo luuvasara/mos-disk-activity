@@ -68,6 +68,7 @@ Not seen at all:
 - Reads and writes through memory mapping (mmap). The opening of the file is seen.
 - Creating an empty folder, and changes of owner or mode.
 - A whole disk or partition handed to a VM, and file system work such as scrubs, parity syncs and journal writes: only the I/O counter shows them.
+- Disk I/O is not counted for ZFS, which has no line of its own in the kernel's counters, nor for a btrfs pool over several disks, where only one of them would be counted. The page says "not measured" there, and why.
 - A program that ends within microseconds may be listed as "a program that had already ended", ex. `cat` on a small file.
 - For a file that stays busy, the kernel is asked to report it again only every 10 seconds. A second program that already had the file open can appear up to 10 seconds late.
 - Two programs that use the same pool file within 15 seconds are both listed, each with what it was seen doing, and marked: mergerfs does not say which of them the disk worked for.
