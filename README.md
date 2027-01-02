@@ -4,6 +4,10 @@
 
 A plugin for [MOS](https://docs.mos-official.net/), the Modular Operating System for servers and homelabs. It shows disk activity on a NAS (network-attached storage): which Docker container, LXC container, virtual machine (VM) or program keeps a hard disk awake or busy, which file or folder it used, and when. Use it to find out why a disk does not spin down.
 
+## Why this plugin
+
+A hard disk that should sleep but does not uses power and makes noise. MOS 0.6.4 spins disks down on a timer, but nothing shows which program woke one. Finding it then means stopping containers one by one and waiting each time. This plugin was made to name the program and the file instead.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/screenshot-1-dark.png">
   <img src="images/screenshot-1.png" alt="Disk Activity page: each disk, whether it is awake, and who used it last">
