@@ -101,3 +101,13 @@ func TestInstallReplacesTheRunningProgram(t *testing.T) {
 		}
 	}
 }
+
+func TestHubTextSaysSMBAndNFSAreNotTried(t *testing.T) {
+	b, err := os.ReadFile("plugins/disk-activity.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(b); strings.Contains(s, "is shown too") || !strings.Contains(s, "not yet tried; an NFS client is not named") {
+		t.Error("the hub text says more about SMB and NFS than was tried")
+	}
+}

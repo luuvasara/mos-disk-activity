@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The hub text says that SMB and NFS access has not been tried yet.
+
 ## 2027.101.1
 
 - When the plugin is installed over itself, the running watcher is replaced by the one of the new version.
